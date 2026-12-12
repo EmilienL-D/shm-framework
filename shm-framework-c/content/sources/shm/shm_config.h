@@ -3,27 +3,34 @@
 
 #include <stddef.h>
 
-#define DEFAULT_SHM_SIZE (1024 * 1024)  /* 1 Mo */
+#define SHM_NAME "shm_space"
 
-#define SHM_PREFIX "shm_space"
 
-/* Maximum number of variables that can be declared in SHARED_VARIABLES. */
-#define MAX_SHARED_VARIABLES 64
+/* Everything here is for illustrative purposes. */
 
 /*
-Values are stored as raw bytes.
-SHM_TEXT() gives a text value and its size (including the '\0' terminator).
+Structure stored in shared memory.
+Declare here every variable shared between programs.
 */
-#define SHM_TEXT(text) (text), sizeof(text)
+typedef struct {
+    int variable_1;
+    char variable_2[32];
+    double variable_3[3];
+    struct {
+        double x;
+        double y;
+    } variable_4;
+} SharedData;
 
+/* Association between the name of a variable and its place in SharedData. */
 typedef struct {
     const char *name;
-    const void *value;
-    size_t value_size;
+    size_t offset;
     size_t size;
-} SharedVariable;
+} Variable;
 
-extern const SharedVariable SHARED_VARIABLES[];
-extern const size_t SHARED_VARIABLES_COUNT;
+extern const SharedData INITIAL_VALUES;
+extern const Variable VARIABLES[];
+extern const size_t VARIABLES_COUNT;
 
 #endif

@@ -30,6 +30,10 @@ add_library(shm STATIC
 
 target_include_directories(shm PUBLIC ${SOURCES_DIRECTORY})
 
+# Needed by shm_open and the lock on some Linux systems.
+find_package(Threads REQUIRED)
+target_link_libraries(shm PUBLIC Threads::Threads)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(shm PUBLIC rt)
 endif()

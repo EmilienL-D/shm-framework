@@ -1,19 +1,15 @@
 #ifndef SHM_MANAGER_H
 #define SHM_MANAGER_H
 
-#include <stddef.h>
-
 /*
 Every function returns 0 on success and -1 on failure.
-After a failure, shm_last_error() returns a message describing the problem.
+A message describing the problem is then printed on stderr.
 */
 
-int shm_initialize(void);
-int shm_read(const char *variable, void *buffer, size_t buffer_size, size_t *size);
-int shm_write(const char *variable, const void *data, size_t size);
-void shm_close_all(void);
-int shm_unlink_all(void);
+int shm_create(void);
+void shm_destroy(void);
 
-const char *shm_last_error(void);
+int shm_get(const char *variable_name, void *value);
+int shm_set(const char *variable_name, const void *new_value);
 
 #endif

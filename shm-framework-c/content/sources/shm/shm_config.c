@@ -1,36 +1,25 @@
-
 #include "shm_config.h"
 
 
-/* Everything here is for illustrative purposes. */
+/* Value of each variable when the shared memory is created (the others start at 0). */
 
-const SharedVariable SHARED_VARIABLES[] = {
-    {
-        "variable_1",
-        SHM_TEXT("1"),
-        DEFAULT_SHM_SIZE,
-    },
-
-    {
-        "variable_2",
-        SHM_TEXT("two"),
-        DEFAULT_SHM_SIZE,
-    },
-
-    {
-        "variable_4",
-        SHM_TEXT("{\"key\": \"value\"}"),
-        DEFAULT_SHM_SIZE,
-    },
-
-    {
-        "variable_3",
-        SHM_TEXT("[1, \"a\"]"),
-        DEFAULT_SHM_SIZE,
-    },
+const SharedData INITIAL_VALUES = {
+    .variable_1 = 1,
+    .variable_2 = "two",
+    .variable_3 = {1.0, 2.0, 3.0},
+    .variable_4 = {1.5, 2.5},
 };
 
-const size_t SHARED_VARIABLES_COUNT = sizeof(SHARED_VARIABLES) / sizeof(SHARED_VARIABLES[0]);
 
-/* Compilation fails here if there are more variables than MAX_SHARED_VARIABLES. */
-typedef char shared_variables_limit[(sizeof(SHARED_VARIABLES) / sizeof(SHARED_VARIABLES[0]) <= MAX_SHARED_VARIABLES) ? 1 : -1];
+/* Declare here every variable of SharedData, so that it can be accessed by its name. */
+
+#define VARIABLE(name) { #name, offsetof(SharedData, name), sizeof(((SharedData *)0)->name) }
+
+const Variable VARIABLES[] = {
+    VARIABLE(variable_1),
+    VARIABLE(variable_2),
+    VARIABLE(variable_3),
+    VARIABLE(variable_4),
+};
+
+const size_t VARIABLES_COUNT = sizeof(VARIABLES) / sizeof(VARIABLES[0]);
