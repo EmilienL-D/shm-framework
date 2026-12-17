@@ -1,0 +1,8 @@
+# First program
+./content/sources/prog_1/main_prog_1.py
+
+# Second program
+./content/sources/prog_2/main_prog_2.py
+
+# Third program
+./content/sources/prog_3/main_prog_3.py
