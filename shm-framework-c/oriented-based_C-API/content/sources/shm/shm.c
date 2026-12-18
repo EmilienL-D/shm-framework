@@ -14,13 +14,13 @@
 #include <fcntl.h>
 #include <semaphore.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 #define SHM_MAGIC UINT32_C(0x53484D33)
 #define SHM_VERSION UINT32_C(3)
-#define OBJECT_NAME_SIZE \
-    (SHM_IDENTIFIER_MAX + 2 * SHM_VARIABLE_NAME_MAX + 32)
+#define OBJECT_NAME_SIZE (SHM_IDENTIFIER_MAX + 48)
 
 typedef struct {
     char name[SHM_VARIABLE_NAME_MAX + 1];
@@ -92,8 +92,9 @@ static int valid_value(const SHMValue *value)
     switch (value->type) {
     case SHM_TYPE_INT:
     case SHM_TYPE_DOUBLE:
-    case SHM_TYPE_BYTES:
         return 1;
+    case SHM_TYPE_BYTES:
+        return value->as.bytes.size == 0 || value->as.bytes.data != NULL;
     case SHM_TYPE_BOOL:
         return value->as.boolean == 0 || value->as.boolean == 1;
     case SHM_TYPE_STRING:
@@ -178,65 +179,24 @@ static void object_methods(SHM *self);
 static void make_segment_name(const char *identifier, char *name, size_t size)
 {
 #ifdef _WIN32
-    snprintf(name, size, "shm_framework_%s", identifier);
+    snprintf(name, size, "shm_framework_v3_s_%s", identifier);
 #else
-    snprintf(name, size, "/shm_framework_%s", identifier);
+    snprintf(name, size, "/shm_framework_v3_s_%s", identifier);
 #endif
 }
 
-static int make_variable_lock_name(const char *identifier,
-                                   const char *variable,
-                                   char *name, size_t size)
+static int make_row_name(const char *identifier, size_t index, char kind,
+                         char *name, size_t size)
 {
-    static const char hex[] = "0123456789abcdef";
-    size_t position;
-    size_t i;
     int written;
-
 #ifdef _WIN32
-    written = snprintf(name, size, "shm_framework_%s_var_", identifier);
+    written = snprintf(name, size, "shm_framework_v3_%c_%zu_%s_%zu",
+                       kind, strlen(identifier), identifier, index);
 #else
-    written = snprintf(name, size, "/shm_framework_%s_var_", identifier);
+    written = snprintf(name, size, "/shm_framework_v3_%c_%zu_%s_%zu",
+                       kind, strlen(identifier), identifier, index);
 #endif
-    if (written < 0 || (size_t)written >= size) return -1;
-    position = (size_t)written;
-
-    for (i = 0; variable[i] != '\0'; i++) {
-        unsigned char byte = (unsigned char)variable[i];
-        if (position + 2 >= size) return -1;
-        name[position++] = hex[byte >> 4];
-        name[position++] = hex[byte & 0x0f];
-    }
-    if (position + sizeof("_lock") > size) return -1;
-    memcpy(name + position, "_lock", sizeof("_lock"));
-    return 0;
-}
-
-static int make_binary_segment_name(const char *identifier,
-                                    const char *variable,
-                                    char *name, size_t size)
-{
-    static const char hex[] = "0123456789abcdef";
-    size_t position;
-    size_t i;
-    int written;
-
-#ifdef _WIN32
-    written = snprintf(name, size, "shm_framework_%s_bytes_", identifier);
-#else
-    written = snprintf(name, size, "/shm_framework_%s_bytes_", identifier);
-#endif
-    if (written < 0 || (size_t)written >= size) return -1;
-    position = (size_t)written;
-
-    for (i = 0; variable[i] != '\0'; i++) {
-        unsigned char byte = (unsigned char)variable[i];
-        if (position + 2 >= size) return -1;
-        name[position++] = hex[byte >> 4];
-        name[position++] = hex[byte & 0x0f];
-    }
-    name[position] = '\0';
-    return 0;
+    return written < 0 || (size_t)written >= size ? -1 : 0;
 }
 
 static int open_segment(SHMState *state, int create)
@@ -269,6 +229,7 @@ static int open_segment(SHMState *state, int create)
                                create ? O_CREAT | O_EXCL | O_RDWR : O_RDWR,
                                0600);
     void *address;
+    struct stat info;
 
     if (descriptor < 0) {
         if (create && errno == EEXIST) {
@@ -280,6 +241,11 @@ static int open_segment(SHMState *state, int create)
         close(descriptor);
         shm_unlink(name);
         return fail("Unable to size the shared memory.");
+    }
+    if (!create && (fstat(descriptor, &info) != 0 ||
+                    info.st_size < (off_t)sizeof(SHMData))) {
+        close(descriptor);
+        return fail("Shared memory is not initialized or has an invalid size.");
     }
     address = mmap(NULL, sizeof(SHMData), PROT_READ | PROT_WRITE,
                    MAP_SHARED, descriptor, 0);
@@ -296,9 +262,7 @@ static int open_segment(SHMState *state, int create)
 static int open_variable_lock(SHMState *state, size_t index, int create)
 {
     char name[OBJECT_NAME_SIZE];
-    if (make_variable_lock_name(state->identifier,
-                                state->data->rows[index].name,
-                                name, sizeof(name)) != 0) {
+    if (make_row_name(state->identifier, index, 'l', name, sizeof(name)) != 0) {
         return fail("Unable to create a variable-lock name.");
     }
 #ifdef _WIN32
@@ -335,9 +299,7 @@ static int open_binary_segment(SHMState *state, size_t index, int create)
     size_t payload_capacity = state->data->rows[index].byte_capacity;
 
     if (payload_capacity == 0 || payload_capacity > SIZE_MAX - sizeof(size_t) ||
-        make_binary_segment_name(state->identifier,
-                                 state->data->rows[index].name,
-                                 name, sizeof(name)) != 0) {
+        make_row_name(state->identifier, index, 'b', name, sizeof(name)) != 0) {
         return fail("Invalid binary variable capacity or name.");
     }
     binary->size = sizeof(size_t) + payload_capacity;
@@ -376,6 +338,7 @@ static int open_binary_segment(SHMState *state, size_t index, int create)
             name, create ? O_CREAT | O_EXCL | O_RDWR : O_RDWR, 0600);
         void *address;
         off_t file_size = (off_t)binary->size;
+        struct stat info;
 
         if (descriptor < 0) {
             return fail("Unable to open the binary variable segment.");
@@ -386,6 +349,25 @@ static int open_binary_segment(SHMState *state, size_t index, int create)
             close(descriptor);
             shm_unlink(name);
             return fail("Unable to size the binary variable segment.");
+        }
+#ifdef __linux__
+        if (create) {
+            int error = posix_fallocate(descriptor, 0, file_size);
+            if (error != 0) {
+                fprintf(stderr, "[SHM] ERROR: Unable to allocate binary storage: %s\n",
+                        strerror(error));
+                close(descriptor);
+                shm_unlink(name);
+                return -1;
+            }
+        }
+#endif
+        if (!create && (fstat(descriptor, &info) != 0 ||
+                        file_size < 0 ||
+                        (uintmax_t)file_size != (uintmax_t)binary->size ||
+                        info.st_size < file_size)) {
+            close(descriptor);
+            return fail("Binary variable segment has an invalid size.");
         }
         address = mmap(NULL, binary->size, PROT_READ | PROT_WRITE,
                        MAP_SHARED, descriptor, 0);
@@ -414,129 +396,89 @@ static int find_row(const SHMData *data, const char *name)
     return -1;
 }
 
-static int method_get(SHM *self, const char *name, SHMValue *value)
+void SHM_value_free(SHMValue *value)
+{
+    if (value != NULL && value->type == SHM_TYPE_BYTES) {
+        free(value->as.bytes._owned);
+        *value = (SHMValue){ .type = SHM_TYPE_ERROR };
+    }
+}
+
+static SHMValue method_get(SHM *self, const char *name)
 {
     SHMState *state;
+    SHMValue value = { .type = SHM_TYPE_ERROR };
     int index;
-    int status = 0;
 
-    if (self == NULL || self->_state == NULL || !valid_variable_name(name) ||
-        value == NULL) {
-        return fail("Invalid SHM handle, variable name, or output value.");
+    if (self == NULL || self->_state == NULL || !valid_variable_name(name)) {
+        fail("Invalid SHM handle or variable name.");
+        return value;
     }
     state = (SHMState *)self->_state;
     index = find_row(state->data, name);
     if (index < 0) {
-        return fail("The requested variable does not exist.");
+        fail("The requested variable does not exist.");
+        return value;
     }
+    if (lock_acquire(state, (size_t)index) != 0) return value;
     if (state->data->rows[index].value.type == SHM_TYPE_BYTES) {
-        return fail("Use get_bytes() to read this variable.");
+        size_t size = *(const size_t *)state->binaries[index].address;
+        if (size > state->data->rows[index].byte_capacity) {
+            fail("Invalid binary data size in shared memory.");
+        } else {
+            void *copy = size > 0 ? malloc(size) : NULL;
+            if (size > 0 && copy == NULL) {
+                fail("Unable to allocate a copy of the binary data.");
+            } else {
+                if (size > 0) {
+                    memcpy(copy, (const unsigned char *)
+                           state->binaries[index].address + sizeof(size_t), size);
+                }
+                value = SHM_BYTES_VALUE(copy, size);
+                value.as.bytes._owned = copy;
+            }
+        }
+    } else {
+        value = state->data->rows[index].value;
     }
-    if (lock_acquire(state, (size_t)index) != 0) return -1;
-    *value = state->data->rows[index].value;
-    if (lock_release(state, (size_t)index) != 0) status = -1;
-    return status;
+    if (lock_release(state, (size_t)index) != 0) {
+        SHM_value_free(&value);
+        value.type = SHM_TYPE_ERROR;
+    }
+    return value;
 }
 
-static int method_set(SHM *self, const char *name, const SHMValue *value)
+static int method_set(SHM *self, const char *name, SHMValue value)
 {
     SHMState *state;
     int index;
     int status = 0;
 
     if (self == NULL || self->_state == NULL || !valid_variable_name(name) ||
-        !valid_value(value)) {
+        !valid_value(&value)) {
         return fail("Invalid SHM handle, variable name, or value.");
     }
     state = (SHMState *)self->_state;
     index = find_row(state->data, name);
-    if (index < 0) {
-        return fail("The requested variable does not exist.");
-    }
-    if (value->type == SHM_TYPE_BYTES) {
-        return fail("Use set_bytes() to write binary variables.");
-    }
-    if (state->data->rows[index].value.type != value->type) {
+    if (index < 0) return fail("The requested variable does not exist.");
+    if (state->data->rows[index].value.type != value.type) {
         return fail("The value type does not match the variable schema.");
     }
-    if (lock_acquire(state, (size_t)index) != 0) return -1;
-    state->data->rows[index].value = *value;
-    if (lock_release(state, (size_t)index) != 0) status = -1;
-    return status;
-}
-
-static int method_get_bytes(SHM *self, const char *name, void *buffer,
-                            size_t buffer_capacity, size_t *size)
-{
-    SHMState *state;
-    size_t index;
-    size_t stored_size;
-    int status = 0;
-    int row_index;
-
-    if (self == NULL || self->_state == NULL || !valid_variable_name(name) ||
-        size == NULL || (buffer == NULL && buffer_capacity != 0)) {
-        return fail("Invalid SHM handle, variable name, or output buffer.");
-    }
-    state = (SHMState *)self->_state;
-    row_index = find_row(state->data, name);
-    if (row_index < 0) return fail("The requested variable does not exist.");
-    index = (size_t)row_index;
-    if (state->data->rows[index].value.type != SHM_TYPE_BYTES) {
-        return fail("The requested variable is not binary.");
-    }
-    if (lock_acquire(state, index) != 0) return -1;
-
-    stored_size = *(const size_t *)state->binaries[index].address;
-    if (stored_size > state->data->rows[index].byte_capacity) {
-        status = fail("Invalid binary data size in shared memory.");
-    } else {
-        *size = stored_size;
-        if (buffer != NULL && buffer_capacity < stored_size) {
-            status = fail("Output buffer is too small; required size returned.");
-        } else if (buffer != NULL && stored_size > 0) {
-            memcpy(buffer,
-                   (const unsigned char *)state->binaries[index].address +
-                       sizeof(size_t),
-                   stored_size);
-        }
-    }
-
-    if (lock_release(state, index) != 0) status = -1;
-    return status;
-}
-
-static int method_set_bytes(SHM *self, const char *name, const void *data,
-                            size_t size)
-{
-    SHMState *state;
-    size_t index;
-    int row_index;
-    int status = 0;
-
-    if (self == NULL || self->_state == NULL || !valid_variable_name(name) ||
-        (data == NULL && size != 0)) {
-        return fail("Invalid SHM handle, variable name, or binary data.");
-    }
-    state = (SHMState *)self->_state;
-    row_index = find_row(state->data, name);
-    if (row_index < 0) return fail("The requested variable does not exist.");
-    index = (size_t)row_index;
-    if (state->data->rows[index].value.type != SHM_TYPE_BYTES) {
-        return fail("The requested variable is not binary.");
-    }
-    if (size > state->data->rows[index].byte_capacity) {
+    if (value.type == SHM_TYPE_BYTES &&
+        value.as.bytes.size > state->data->rows[index].byte_capacity) {
         return fail("Binary data exceeds the capacity declared in the schema.");
     }
-    if (lock_acquire(state, index) != 0) return -1;
-
-    if (size > 0) {
-        memcpy((unsigned char *)state->binaries[index].address + sizeof(size_t),
-               data, size);
+    if (lock_acquire(state, (size_t)index) != 0) return -1;
+    if (value.type == SHM_TYPE_BYTES) {
+        if (value.as.bytes.size > 0) {
+            memcpy((unsigned char *)state->binaries[index].address +
+                   sizeof(size_t), value.as.bytes.data, value.as.bytes.size);
+        }
+        *(size_t *)state->binaries[index].address = value.as.bytes.size;
+    } else {
+        state->data->rows[index].value.as = value.as;
     }
-    *(size_t *)state->binaries[index].address = size;
-
-    if (lock_release(state, index) != 0) status = -1;
+    if (lock_release(state, (size_t)index) != 0) status = -1;
     return status;
 }
 
@@ -567,18 +509,16 @@ static int method_destroy(SHM *self)
         char name[OBJECT_NAME_SIZE];
         size_t i;
         for (i = 0; i < state->lock_count; i++) {
-            if (make_variable_lock_name(state->identifier,
-                                        state->data->rows[i].name,
-                                        name, sizeof(name)) != 0 ||
+            if (make_row_name(state->identifier, i, 'l',
+                              name, sizeof(name)) != 0 ||
                 sem_unlink(name) != 0) {
                 status = fail("Unable to unlink a variable lock.");
             }
         }
         for (i = 0; i < state->data->count; i++) {
             if (state->binaries[i].address != NULL) {
-                if (make_binary_segment_name(state->identifier,
-                                             state->data->rows[i].name,
-                                             name, sizeof(name)) != 0 ||
+                if (make_row_name(state->identifier, i, 'b',
+                                  name, sizeof(name)) != 0 ||
                     shm_unlink(name) != 0) {
                     status = fail("Unable to unlink a binary variable segment.");
                 }
@@ -599,8 +539,6 @@ static void object_methods(SHM *self)
 {
     self->get = method_get;
     self->set = method_set;
-    self->get_bytes = method_get_bytes;
-    self->set_bytes = method_set_bytes;
     self->close = method_close;
     self->destroy = method_destroy;
 }
@@ -638,7 +576,8 @@ static int initialize_object(SHM *self, const char *identifier, int create)
                 if (memchr(state->data->rows[i].name, '\0',
                            sizeof(state->data->rows[i].name)) == NULL ||
                     !valid_variable_name(row->name) ||
-                    !valid_value(&row->value) ||
+                    row->value.type < SHM_TYPE_INT ||
+                    row->value.type > SHM_TYPE_BYTES ||
                     (row->value.type == SHM_TYPE_BYTES
                          ? row->byte_capacity == 0
                          : row->byte_capacity != 0)) {
@@ -684,7 +623,8 @@ int SHM_create(SHM *self, const char *identifier,
         if (!valid_variable_name(variables[i].name) ||
             !valid_value(&variables[i].value) ||
             (variables[i].value.type == SHM_TYPE_BYTES
-                 ? variables[i].capacity == 0
+                 ? variables[i].capacity == 0 ||
+                       variables[i].value.as.bytes.size != 0
                  : variables[i].capacity != 0)) {
             return fail("Invalid initial variable.");
         }
@@ -699,7 +639,8 @@ int SHM_create(SHM *self, const char *identifier,
 
     for (i = 0; i < variable_count; i++) {
         strcpy(state->data->rows[i].name, variables[i].name);
-        state->data->rows[i].value = variables[i].value;
+        state->data->rows[i].value = variables[i].value.type == SHM_TYPE_BYTES
+            ? SHM_BYTES : variables[i].value;
         state->data->rows[i].byte_capacity = variables[i].capacity;
     }
     state->data->count = variable_count;

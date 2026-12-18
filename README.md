@@ -13,7 +13,7 @@ interoperable between these four variants.
 | API | Schema and values | Synchronization | Documentation |
 |---|---|---|---|
 | [C procedural](shm-framework-c/procedural-based_C-API/) | One compile-time `SharedData` structure; native C fields | One lock shared by all variables | [Technical guide](shm-framework-c/procedural-based_C-API/shm_documentation_c.md) |
-| [C object-oriented](shm-framework-c/oriented-based_C-API/) | Fixed schema per named SHM; `int64_t`, `double`, bool and strings; up to 64 variables | One lock per variable | [API guide](shm-framework-c/oriented-based_C-API/README.md) |
+| [C object-oriented](shm-framework-c/oriented-based_C-API/) | Fixed schema per named SHM; `int64_t`, `double`, bool, strings and capacity-bounded binary data; up to 64 variables | One lock per variable | [API guide](shm-framework-c/oriented-based_C-API/README.md) |
 | [Python procedural](shm-framework-python/procedural-based_Python-API/) | `SHARED_VARIABLES`; picklable Python values | One lock per variable | [Technical guide](shm-framework-python/procedural-based_Python-API/shm_documentation_python.md) |
 | [Python class-based](shm-framework-python/class-based_Python-API/) | Named namespaces; picklable values; variables can be added dynamically | One lock per namespace and variable | [API guide](shm-framework-python/class-based_Python-API/shm_documentation_python.md) |
 

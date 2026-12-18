@@ -12,15 +12,15 @@ int main(void)
     printf("[PROG 1] Connecting to SHM 'demo'...\n");
     if (SHM_connect(&shm, "demo") != 0) return 1;
 
-    if (shm.get(&shm, "counter", &value) != 0 ||
-        value.type != SHM_TYPE_INT) {
+    value = shm.get(&shm, "counter");
+    if (value.type != SHM_TYPE_INT) {
         shm.close(&shm);
         return 1;
     }
 
     value.as.integer++;
-    if (shm.set(&shm, "counter", &value) != 0 ||
-        shm.set(&shm, "message", &message) != 0) {
+    if (shm.set(&shm, "counter", value) != 0 ||
+        shm.set(&shm, "message", message) != 0) {
         shm.close(&shm);
         return 1;
     }

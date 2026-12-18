@@ -14,7 +14,8 @@ typedef enum {
     SHM_TYPE_DOUBLE,
     SHM_TYPE_BOOL,
     SHM_TYPE_STRING,
-    SHM_TYPE_BYTES
+    SHM_TYPE_BYTES,
+    SHM_TYPE_ERROR
 } SHMType;
 
 typedef struct {
@@ -24,6 +25,11 @@ typedef struct {
         double real;
         int boolean;
         char string[SHM_STRING_MAX + 1];
+        struct {
+            const void *data;
+            size_t size;
+            void *_owned;
+        } bytes;
     } as;
 } SHMValue;
 
@@ -36,6 +42,9 @@ typedef struct {
 #define SHM_STRING(value) \
     ((SHMValue){ .type = SHM_TYPE_STRING, .as.string = (value) })
 #define SHM_BYTES ((SHMValue){ .type = SHM_TYPE_BYTES })
+#define SHM_BYTES_VALUE(buffer, length) \
+    ((SHMValue){ .type = SHM_TYPE_BYTES, \
+                 .as.bytes = { (buffer), (length), NULL } })
 
 typedef struct {
     const char *name;
@@ -51,17 +60,16 @@ typedef struct SHM SHM;
 
 struct SHM {
     void *_state;
-    int (*get)(SHM *self, const char *name, SHMValue *value);
-    int (*set)(SHM *self, const char *name, const SHMValue *value);
-    int (*get_bytes)(SHM *self, const char *name, void *buffer,
-                     size_t buffer_capacity, size_t *size);
-    int (*set_bytes)(SHM *self, const char *name, const void *data,
-                     size_t size);
+    SHMValue (*get)(SHM *self, const char *name);
+    int (*set)(SHM *self, const char *name, SHMValue value);
     int (*close)(SHM *self);
     int (*destroy)(SHM *self);
 };
 
 #define SHM_INITIALIZER { 0 }
+
+/* Release an owned binary value returned by get; do not copy it before release. */
+void SHM_value_free(SHMValue *value);
 
 /* The creating process owns destroy(); connected processes should call close(). */
 int SHM_create(SHM *self, const char *identifier,
